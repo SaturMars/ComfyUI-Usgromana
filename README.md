@@ -293,6 +293,8 @@ Configuration is read from `config.json` in the extension root. All paths are re
 | `force_https` | Redirect HTTP to HTTPS | `false` |
 | `seperate_users` | Per-user folder isolation (note: config key spelling kept for compatibility) | `true` |
 | `manager_admin_only` | Restrict manager to admins | `true` |
+| `auto_enable_comfy_assets` | Enable ComfyUI's assets system at startup without `--enable-assets` | `true` |
+| `enable_guest_account` | Allow the built-in `guest` account: shows the login-page Guest Login button, permits `POST /login` with `guest_login=true`, auto-creates the `guest` user, and accepts already-issued guest JWTs. Set `false` to disable all of the above. (Restored — the option was accidentally dropped in v2.0.2 while still being documented.) | `true` |
 
 ---
 

@@ -54,10 +54,10 @@
                 <a href="/register">Register a New User</a>
             </div>
 
-            <!-- Main login + guest login -->
+            <!-- Main login + guest login (button hidden server-side when guest is disabled) -->
             <div class="form-field" style="display:flex; gap:0.5rem; flex-wrap:wrap;">
                 <button class="btn" type="submit">Login</button>
-                <button class="btn" type="button" onclick="guestLogin(event)">Guest Login</button>
+                <button class="btn" type="button" onclick="guestLogin(event)" {{ GUEST_LOGIN_ATTRS }}>Guest Login</button>
             </div>
 
             <!-- hidden flag used for guest login -->

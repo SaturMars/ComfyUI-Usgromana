@@ -314,6 +314,12 @@ async function guestLogin(event) {
   const loginButton = form.querySelector("button[type='submit']");
   const guestButton = event.target;
 
+  // Guest login disabled server-side (the button is rendered hidden).
+  if (guestButton && guestButton.hidden) {
+    addToast("Guest login is disabled on this server", "error");
+    return;
+  }
+
   // ensure flag exists / set to true
   if (guestFlag) {
     guestFlag.value = "true";

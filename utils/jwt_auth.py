@@ -2,6 +2,7 @@ import jwt
 from aiohttp import web
 from datetime import datetime, timedelta, timezone
 
+from ..constants import ENABLE_GUEST_ACCOUNT
 from .users_db import UsersDB
 from .access_control import AccessControl
 from .logger import Logger
@@ -74,6 +75,16 @@ class JWTAuth:
                 user = self.decode_access_token(token)
                 user_id = user.get("id")
                 username = user.get("username")
+
+                # Reject guest tokens when the guest account has been disabled,
+                # even if they were issued before the setting was turned off.
+                if not ENABLE_GUEST_ACCOUNT and str(username).lower() == "guest":
+                    return await handle_unauthorized_access(
+                        request,
+                        "/logout",
+                        message="Guest login is disabled",
+                    )
+
                 if not user_id == self.users_db.get_user(username)[0]:
                     raise ValueError(
                         f"User with username: {username} is not in the database"

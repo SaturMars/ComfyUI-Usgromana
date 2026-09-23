@@ -5,6 +5,28 @@ This project follows a semantic-style versioning flow adapted for active develop
 
 ---
 
+## **Unreleased — ComfyUI 0.37 compatibility + guest lockout (local branch `fix/guest-block-and-0.37-import`)**
+
+### 🐛 Bug Fixes
+- **ComfyUI 0.37 import crash → admin UI completely missing** — ComfyUI 0.37 removed `app.assets.services.asset_management.list_assets_page` / `ListAssetsResult` (and rewrote the assets DB layer: `AssetReference` → `Asset`, `get_reference_by_file_path` → `get_record_by_path_or_none`, `ingest_existing_file` → `register_file_in_place`, …). `_patch_asset_listing()` raised `AttributeError` at import time, so ComfyUI marked the node `IMPORT FAILED` and **never registered `WEB_DIRECTORY`**: no floating admin button, no *Settings → Usgromana* entry, and every Usgromana middleware installed after that point (`create_usgromana_middleware`, watcher, node interceptor) was silently skipped. Fixes:
+  - `install_comfy_user_bridge()` now applies every patch through `_safe_patch()` (per-patch try/except, warning only). This matters because the bridge is also re-invoked from `create_comfy_user_middleware` on **every request** — an exception there turned all traffic into 500s.
+  - `_patch_asset_listing()` detects the missing listing API and skips with a one-time warning instead of raising.
+  - `_list_generated_asset_items()` returns `[]` when the listing API is unsupported.
+  - `_get_reference_by_path()` tolerates the removed `get_reference_by_file_path` query.
+  - The `/api/jobs` merge path in `create_comfy_user_middleware()` is wrapped so a bridge failure can no longer 500 the Generated tab.
+  - `__init__.py` wraps every ComfyUI-internal integration call in `_fail_soft()` so future ComfyUI API drift degrades a feature instead of unregistering the whole web UI.
+  - *Degradation note:* on ComfyUI 0.37 the **Assets-tab per-user isolation / Generated-tab merging / asset-list NSFW filtering** are skipped (the underlying APIs no longer exist). Per-user input/output/temp folder isolation, `/view` NSFW blocking and folder ACLs are unaffected.
+- **`enable_guest_account` ignored (v2.0.2 regression)** — the option was accidentally deleted from `config.json` / `constants.py` / `routes/auth.py` / `utils/bootstrap.py` in v2.0.2 while still being documented in this changelog, so setting it had no effect and the login page kept a working *Guest Login* button. Restored, and now fully enforced:
+  - `POST /login` with `guest_login=true` returns **403** when disabled (was `500` on a missing guest user);
+  - `ensure_guest_user()` no longer auto-creates the `guest` account when disabled (previously a guest login re-created it even after deletion);
+  - already-issued guest JWTs are rejected by the JWT middleware (closes the "valid until expiry" hole noted in the original patch);
+  - the login page hides the *Guest Login* button via server-side template substitution (`{{ GUEST_LOGIN_ATTRS }}`), and `auth.js` shows a clear toast if it is triggered anyway.
+
+### 📄 Documentation
+- README config table: restored/added `enable_guest_account` and `auto_enable_comfy_assets` rows.
+
+---
+
 ## **v2.0.3 — ComfyUI 0.33 Asset Scanner Compatibility (2026-08-24)**
 
 ### 🐛 Bug Fixes

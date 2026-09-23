@@ -42,6 +42,7 @@ from .ui_defaults import (
 _log = logging.getLogger("usgromana.assets")
 
 _user_manager_patched = False
+_asset_api_unsupported = False
 _last_global_asset_sync = 0.0
 _last_output_index_sync = 0.0
 GLOBAL_ASSET_SYNC_INTERVAL_SEC = 45
@@ -391,7 +392,11 @@ def _sync_user_input_assets(user_id: str, max_files: int = 200) -> None:
 
 
 def _get_reference_by_path(session, path: str):
-    from app.assets.database.queries import get_reference_by_file_path
+    try:
+        from app.assets.database.queries import get_reference_by_file_path
+    except ImportError:
+        # Query was removed/renamed on newer ComfyUI (0.37 rewrote the assets DB).
+        return None
 
     for variant in _path_lookup_variants(path):
         ref = get_reference_by_file_path(session, variant)
@@ -1200,6 +1205,24 @@ def _patch_asset_listing() -> None:
         )
         return
 
+    # ComfyUI 0.37+ removed the service-level listing API this patch wraps
+    # (list_assets_page / ListAssetsResult). Skip gracefully instead of
+    # raising AttributeError — an exception here used to abort the whole
+    # extension import, which unregistered WEB_DIRECTORY (no admin UI) and
+    # skipped every Usgromana middleware installed after this point.
+    global _asset_api_unsupported
+    if _asset_api_unsupported:
+        # Already reported once; stay quiet — this runs on every request.
+        return
+    if not (hasattr(am, "list_assets_page") and hasattr(am, "ListAssetsResult")):
+        _asset_api_unsupported = True
+        _log.warning(
+            "ComfyUI asset listing API (list_assets_page) is not available on "
+            "this ComfyUI version; skipping per-user asset visibility patch. "
+            "Assets-tab isolation and Generated-tab merging are disabled."
+        )
+        return
+
     original_list = am.list_assets_page
     original_detail = am.get_asset_detail
     original_resolve = am.resolve_asset_for_download
@@ -1500,6 +1523,21 @@ def _patch_asset_ingest() -> None:
     _log.info("Patched ComfyUI asset ingest to assign owner_id from JWT user")
 
 
+def _safe_patch(name: str, fn: Callable[[], None]) -> None:
+    """Run one bridge patch; a ComfyUI API change must never break the extension.
+
+    This function is called from ``create_comfy_user_middleware`` on *every*
+    request, and (transitively) at import time from ``__init__.py``. An
+    exception here either kills the whole custom-node import (no admin UI,
+    no WEB_DIRECTORY) or turns every HTTP request into a 500 — so every patch
+    must degrade to a warning instead of raising.
+    """
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001 - intentional fail-soft
+        _log.warning("ComfyUI bridge patch '%s' failed and was skipped: %s", name, e)
+
+
 def install_comfy_user_bridge() -> None:
     """Install all ComfyUI ↔ Usgromana user bridges (idempotent, retriable)."""
     global _user_manager_patched
@@ -1507,16 +1545,18 @@ def install_comfy_user_bridge() -> None:
         return
 
     if not _user_manager_patched:
-        _patch_user_manager_get_request_user_id()
+        _safe_patch(
+            "user_manager_get_request_user_id", _patch_user_manager_get_request_user_id
+        )
         _user_manager_patched = getattr(
             _get_user_manager(), "_usgromana_get_user_patched", False
         )
 
-    _patch_asset_scanner_prefixes()
-    _patch_asset_path_utils()
-    _patch_asset_listing()
-    _patch_asset_ingest()
-    _patch_comfy_users_list_route()
+    _safe_patch("asset_scanner_prefixes", _patch_asset_scanner_prefixes)
+    _safe_patch("asset_path_utils", _patch_asset_path_utils)
+    _safe_patch("asset_listing", _patch_asset_listing)
+    _safe_patch("asset_ingest", _patch_asset_ingest)
+    _safe_patch("comfy_users_list_route", _patch_comfy_users_list_route)
 
 
 def _preview_output_key(preview: dict | None) -> tuple[str, str] | None:
@@ -1587,6 +1627,12 @@ def _list_generated_asset_items(owner_id: str | None, *, limit: int = 500) -> li
 
     if not getattr(am, "_usgromana_list_patched", False):
         _patch_asset_listing()
+
+    # Listing API unsupported (e.g. ComfyUI 0.37+) → nothing to merge.
+    if not getattr(am, "_usgromana_list_patched", False) or not hasattr(
+        am, "list_assets_page"
+    ):
+        return []
 
     mode = get_assets_imports_visibility()
     if mode == ASSETS_VISIBILITY_DISABLE_ALL:
@@ -1810,14 +1856,19 @@ def create_comfy_user_middleware():
                 content_type = response.content_type or ""
                 body = getattr(response, "body", None)
                 if response.status == 200 and body and "json" in content_type:
-                    payload = json.loads(body)
-                    merged = _merge_disk_outputs_into_jobs_payload(
-                        payload,
-                        owner_id=user_id,
-                        offset=max(0, offset),
-                        limit=limit,
-                    )
-                    return web.json_response(merged, status=200)
+                    try:
+                        payload = json.loads(body)
+                        merged = _merge_disk_outputs_into_jobs_payload(
+                            payload,
+                            owner_id=user_id,
+                            offset=max(0, offset),
+                            limit=limit,
+                        )
+                        return web.json_response(merged, status=200)
+                    except Exception as e:  # noqa: BLE001 - keep /api/jobs alive
+                        _log.debug(
+                            "merge disk outputs into /api/jobs failed: %s", e
+                        )
 
         return response
 

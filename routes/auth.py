@@ -3,7 +3,12 @@ import os
 import uuid
 from aiohttp import web
 from ..globals import routes, users_db, jwt_auth, logger, timeout
-from ..constants import HTML_DIR, MAX_TOKEN_EXPIRE_MINUTES, TOKEN_EXPIRE_MINUTES
+from ..constants import (
+    ENABLE_GUEST_ACCOUNT,
+    HTML_DIR,
+    MAX_TOKEN_EXPIRE_MINUTES,
+    TOKEN_EXPIRE_MINUTES,
+)
 from ..utils.bootstrap import ensure_guest_user, ensure_groups_config
 from ..utils.ip_filter import get_ip
 from ..utils import user_env
@@ -60,7 +65,18 @@ async def get_login(request: web.Request) -> web.Response:
     if not users_db.load_users(): return web.HTTPFound("/register")
     if jwt_auth.get_token_from_request(request): return web.HTTPFound("/logout")
     path = os.path.join(HTML_DIR, "login.html")
-    return web.FileResponse(path) if os.path.exists(path) else web.Response(text="login.html not found", status=404)
+    if not os.path.exists(path):
+        return web.Response(text="login.html not found", status=404)
+    with open(path, "r", encoding="utf-8") as f:
+        html_content = f.read()
+    # Hide the "Guest Login" button when the guest account is disabled.
+    guest_attrs = (
+        ""
+        if ENABLE_GUEST_ACCOUNT
+        else 'hidden aria-hidden="true" style="display:none !important"'
+    )
+    html_content = html_content.replace("{{ GUEST_LOGIN_ATTRS }}", guest_attrs)
+    return web.Response(body=html_content, content_type="text/html")
 
 @routes.post("/login")
 async def post_login(request: web.Request) -> web.Response:
@@ -68,10 +84,17 @@ async def post_login(request: web.Request) -> web.Response:
     ip = get_ip(request)
     
     if str(sanitized_data.get("guest_login", "false")).lower() == "true":
+        if not ENABLE_GUEST_ACCOUNT:
+            return web.json_response(
+                {"error": "Guest login is disabled"}, status=403
+            )
         ensure_guest_user()
         guest_id, _ = users_db.get_user("guest")
-        if not guest_id: return web.json_response({"error": "Guest disabled"}, status=500)
-        
+        if not guest_id:
+            return web.json_response(
+                {"error": "Guest login is disabled"}, status=403
+            )
+
         user_env.get_user_workflow_dir("guest")
         
         token = jwt_auth.create_access_token({"id": guest_id, "username": "guest"})

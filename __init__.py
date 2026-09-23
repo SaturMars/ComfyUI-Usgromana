@@ -137,17 +137,34 @@ app.middlewares.append(jwt_auth.create_jwt_middleware(
 # resolve usernames inside workflow_interceptor_middleware.
 app.middlewares.append(workflow_interceptor_middleware)
 
+def _fail_soft(label, fn, *args, **kwargs):
+    """Run an optional integration step; never let it abort the module import.
+
+    If this module raises, ComfyUI marks the custom node as IMPORT FAILED and
+    never registers WEB_DIRECTORY — the frontend then loads none of our JS
+    (no floating admin button, no Settings → Usgromana entry) and every
+    middleware below the failure point is skipped. That is exactly the
+    ComfyUI 0.37 failure mode (missing app.assets list_assets_page), so every
+    call that touches ComfyUI-internal APIs is wrapped here.
+    """
+    try:
+        return fn(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - intentional fail-soft
+        print(f"[Usgromana] WARNING: {label} failed and was skipped: {exc}")
+        return None
+
+
 if SEPARATE_USERS:
     app.middlewares.append(access_control.create_folder_access_control_middleware())
-    access_control.patch_folder_paths()
-    access_control.patch_prompt_queue()
-    install_comfy_user_bridge()
+    _fail_soft("folder paths patch", access_control.patch_folder_paths)
+    _fail_soft("prompt queue patch", access_control.patch_prompt_queue)
+    _fail_soft("ComfyUI user bridge", install_comfy_user_bridge)
     app.middlewares.append(create_comfy_user_middleware())
 
 app.middlewares.append(access_control.create_usgromana_middleware())
-watcher.register(app)
+_fail_soft("watcher registration", watcher.register, app)
 
-install_node_interceptor()
+_fail_soft("node interceptor", install_node_interceptor)
 
 # Ensure routes are added to the app
 # In ComfyUI, instance.routes should be automatically added by PromptServer,
