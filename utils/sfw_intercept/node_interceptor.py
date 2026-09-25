@@ -76,33 +76,102 @@ def _tag_saved_image_outputs(result: dict | None) -> None:
 
 
 # ----------------------------------------------------------------------------
-# PART 2: The Kill Switch
+# PART 2: The Latent Preview Guard (per-user)
 # ----------------------------------------------------------------------------
-def disable_latent_previews():
-    # Only disable previews if the CURRENT user needs protection
-    # But since previewers are global singletons in ComfyUI, 
-    # we default to disabling them globally to be safe.
-    print("[Usgromana] 🛡️ Disabling Latent Previews (Safe Mode)...")
-    
-    class SafeDummyPreviewer:
-        def __init__(self, latent_format=None): pass
-        def check_preview(self, i, preview_every, total_steps):
-            if preview_every == 0: return False
-            return (i % preview_every) == 0
-        def decode_latent_to_preview_image(self, preview_format, x0):
-            return None # Return None = No Image
-        def close(self): pass
+class _GuardedPreviewer:
+    """Proxy around ComfyUI's real latent previewer.
 
-    def safe_get_previewer(device, latent_format):
-        return SafeDummyPreviewer(latent_format)
-        
-    latent_preview.get_previewer = safe_get_previewer
+    Latent previews bypass the node-level NSFW scan, so they must stay
+    suppressed for users with SFW enforcement. But the old implementation
+    swapped in a global dummy previewer, killing live previews for EVERYONE
+    (and it only became visible once the extension actually loaded on
+    ComfyUI 0.37). Instead we wrap the real previewer and return None only
+    when the user who queued the current prompt has SFW enforcement enabled.
+
+    ComfyUI's sampling callback treats a None preview frame exactly like
+    "no previewer", so this can never break sampling.
+    """
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def decode_latent_to_preview_image(self, preview_format, x0):
+        try:
+            if is_sfw_enforced_for_current_session(quiet=True):
+                return None
+        except Exception:
+            # Fail safe: if the policy check explodes, send no preview.
+            return None
+        return self._inner.decode_latent_to_preview_image(preview_format, x0)
+
+    # Legacy API (older ComfyUI called check_preview + close on previewers)
+    def check_preview(self, i, preview_every, total_steps):
+        try:
+            if is_sfw_enforced_for_current_session(quiet=True):
+                return False
+        except Exception:
+            return False
+        inner_check = getattr(self._inner, "check_preview", None)
+        if callable(inner_check):
+            return inner_check(i, preview_every, total_steps)
+        if preview_every == 0:
+            return False
+        return (i % preview_every) == 0
+
+    def close(self):
+        inner_close = getattr(self._inner, "close", None)
+        if callable(inner_close):
+            inner_close()
+
+    def __getattr__(self, name):
+        # Delegate everything else (decode_latent_to_preview, etc.) verbatim.
+        return getattr(self._inner, name)
+
+
+_previewer_guard_installed = False
+_original_get_previewer = None
+
+
+def install_latent_preview_guard():
+    """
+    Wrap latent_preview.get_previewer so previews are hidden ONLY for users
+    with SFW enforcement. Everyone else gets normal ComfyUI live previews.
+    Idempotent: safe to call again after a reload.
+    """
+    global _previewer_guard_installed, _original_get_previewer
+    if _previewer_guard_installed:
+        return
+    _original_get_previewer = latent_preview.get_previewer
+
+    def guarded_get_previewer(device, latent_format):
+        real = _original_get_previewer(device, latent_format)
+        if real is None:
+            return None  # previews disabled server-side (--preview-method none)
+        return _GuardedPreviewer(real)
+
+    latent_preview.get_previewer = guarded_get_previewer
+    _previewer_guard_installed = True
+    print(
+        "[Usgromana] 🛡️ Latent preview guard active "
+        "(live previews hidden only for SFW-enforced users)."
+    )
+
+
+def disable_latent_previews():
+    """Backwards-compatible alias: previews are now gated per user, not killed globally."""
+    install_latent_preview_guard()
 
 # ----------------------------------------------------------------------------
 # PART 3: The Interceptor (Wrapper)
 # ----------------------------------------------------------------------------
+_node_interceptor_installed = False
+
+
 def install_node_interceptor():
-    disable_latent_previews()
+    global _node_interceptor_installed
+    if _node_interceptor_installed:
+        return  # idempotent: never nest NSFW wrappers on re-install
+    install_latent_preview_guard()
     print("[Usgromana] 🛡️ Installing Node-Level Image Interceptor...")
 
     try:
@@ -110,6 +179,7 @@ def install_node_interceptor():
         original_preview = nodes.PreviewImage.save_images
     except AttributeError:
         return
+    _node_interceptor_installed = True
 
     def intercepted_wrapper(self, images, filename_prefix="ComfyUI", prompt=None, extra_pnginfo=None, mode="unknown"):
         is_bad = check_tensor_nsfw(images)
