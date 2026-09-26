@@ -7,6 +7,16 @@ This project follows a semantic-style versioning flow adapted for active develop
 
 ## **Unreleased — ComfyUI 0.37 compatibility + guest lockout (local branch `fix/guest-block-and-0.37-import`)**
 
+### ✨ Enhancements
+- **API token shown in a copyable modal instead of `alert()`** — after a successful `/generate_token`, the one-time JWT was displayed in a blocking `alert()` dialog, which is hostile to copying (no text selection, no clipboard access, easy to dismiss and lose the token forever). Replaced with a dedicated modal (`showTokenModal()` in `web/js/auth.js`, styles in `web/css/styles.css`):
+  - the token sits in a readonly monospace textarea that is **auto-selected on open** — Ctrl+C / Cmd+C works immediately, and manual selection/drag is always possible;
+  - a **Copy to clipboard** button with success/failure feedback (green "✓ Copied!" / red guidance state): uses `navigator.clipboard` on secure contexts (HTTPS/localhost) and falls back to `select()` + `document.execCommand("copy")` for plain-HTTP LAN access where the async clipboard API is unavailable;
+  - the modal **cannot be dismissed by accident** — clicking the backdrop or pressing Esc does nothing; only the explicit *Close* button removes it, because the token is displayed exactly once;
+  - amber one-time warning, `role="dialog"` / `aria-modal` / labelled textarea for accessibility, dark/light-mode styling consistent with the auth pages, and stale-overlay cleanup so a double submit never stacks modals;
+  - `generate()` now guards against a missing `jwt_token` in the response with a clear toast instead of showing `undefined`;
+  - `auth.js` / `styles.css` references bumped with `?v=token-modal` in `login.html` / `register.html` / `generate_token.html` so browsers pick up the new assets without a hard refresh;
+  - covered by `tests/test_token_modal.js` (Node smoke test with a DOM stub: structure, auto-select, both copy paths, API-failure fallback, close/replace behavior).
+
 ### 🐛 Bug Fixes
 - **Live preview (latent preview) dead for ALL users after the 0.37 import fix** — `install_node_interceptor()` unconditionally ran `disable_latent_previews()`, which swapped `latent_preview.get_previewer` for a dummy whose `decode_latent_to_preview_image()` always returns `None`. ComfyUI's `prepare_callback()` resolves `get_previewer` through that same module attribute, so **no user ever received live preview frames** while the extension was loaded. This was invisible before because on 0.37 the extension was `IMPORT FAILED` (crashed before the interceptor installed); fixing the import crash activated the preview killer. Now:
   - `install_latent_preview_guard()` wraps the **real** previewer in a `_GuardedPreviewer` proxy instead of replacing it with a dummy;

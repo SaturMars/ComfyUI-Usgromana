@@ -457,6 +457,108 @@ a:active {
     }
 }
 
+/* === TOKEN MODAL ===================================================== */
+
+.token-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(2px);
+}
+
+.token-modal {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    width: 100%;
+    max-width: 560px;
+    padding: 1.5rem;
+    background-color: #18181b;
+    color: #ffffff;
+    border: 1px solid #3f3f46;
+    border-radius: 0.5rem;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+.token-modal-title {
+    font-size: 1.25rem;
+    font-weight: 700;
+    text-align: center;
+}
+
+.token-modal-warning {
+    font-size: 0.875rem;
+    line-height: 1.4;
+    color: #f59e0b;
+    text-align: center;
+}
+
+.token-modal-field {
+    width: 100%;
+    min-height: 96px;
+    padding: 0.75rem;
+    background-color: #09090b;
+    color: #4ade80;
+    font-family: "Cascadia Code", Consolas, "Courier New", monospace;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    border: 1px solid #3f3f46;
+    border-radius: 0.25rem;
+    resize: vertical;
+    outline: none;
+    word-break: break-all;
+    transition: border-color 0.2s;
+}
+
+.token-modal-field:focus {
+    border-color: #60a5fa;
+}
+
+.token-modal-actions {
+    display: flex;
+    gap: 0.75rem;
+}
+
+.token-modal-actions .btn {
+    flex: 1;
+}
+
+.token-modal-copy.copied {
+    background-color: #22c55e;
+    border-color: #22c55e;
+    color: #ffffff;
+}
+
+.token-modal-copy.failed {
+    background-color: #ef4444;
+    border-color: #ef4444;
+    color: #ffffff;
+}
+
+@media (prefers-color-scheme: light) {
+    .token-modal {
+        background-color: #ffffff;
+        color: #111111;
+        border-color: #d4d4d8;
+        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.1);
+    }
+
+    .token-modal-field {
+        background-color: #fafafa;
+        color: #15803d;
+        border-color: #d4d4d8;
+    }
+
+    .token-modal-field:focus {
+        border-color: #3b82f6;
+    }
+}
+
 /* === USGROMANA FLOATING BUTTON ========================================== */
 
 .usgromana-floating-button {

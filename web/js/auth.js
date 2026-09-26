@@ -43,6 +43,116 @@ function addToast(message, type) {
   }, 5500);
 }
 
+// --- API token modal -------------------------------------------------------
+// alert() could not be copied from reliably; this dedicated dialog keeps the
+// one-time token selectable, copyable (with an execCommand fallback for plain
+// HTTP, where navigator.clipboard is unavailable) and impossible to dismiss
+// by accident (no backdrop/Esc close - only the explicit Close button).
+
+async function copyTextToClipboard(text, selectFallbackEl) {
+  // Secure contexts (HTTPS / localhost): modern async clipboard API.
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      /* fall through to the legacy path */
+    }
+  }
+
+  // Plain-HTTP fallback: select + execCommand.
+  if (selectFallbackEl) {
+    selectFallbackEl.focus();
+    selectFallbackEl.select();
+    try {
+      return document.execCommand("copy");
+    } catch (_) {
+      return false;
+    }
+  }
+  return false;
+}
+
+function showTokenModal(token, message) {
+  // Never stack modals (e.g. double submit).
+  const stale = document.getElementById("token-modal-overlay");
+  if (stale) stale.remove();
+
+  const overlay = document.createElement("div");
+  overlay.id = "token-modal-overlay";
+  overlay.className = "token-modal-overlay";
+
+  const modal = document.createElement("div");
+  modal.className = "token-modal";
+  modal.setAttribute("role", "dialog");
+  modal.setAttribute("aria-modal", "true");
+  modal.setAttribute("aria-labelledby", "token-modal-title");
+
+  const title = document.createElement("h2");
+  title.id = "token-modal-title";
+  title.className = "token-modal-title";
+  title.textContent = message || "Your API token";
+
+  const warning = document.createElement("p");
+  warning.className = "token-modal-warning";
+  warning.textContent =
+    "Copy this token now and store it somewhere safe. " +
+    "For security reasons it is shown only once and cannot be retrieved again.";
+
+  const field = document.createElement("textarea");
+  field.className = "token-modal-field";
+  field.readOnly = true;
+  field.spellcheck = false;
+  field.autocomplete = "off";
+  field.setAttribute("autocapitalize", "off");
+  field.setAttribute("aria-label", "API token");
+  field.value = token;
+  field.rows = Math.min(Math.max(Math.ceil(token.length / 64), 3), 8);
+
+  const copyButton = document.createElement("button");
+  copyButton.type = "button";
+  copyButton.className = "btn token-modal-copy";
+  copyButton.textContent = "Copy to clipboard";
+
+  const closeButton = document.createElement("button");
+  closeButton.type = "button";
+  closeButton.className = "btn token-modal-close";
+  closeButton.textContent = "Close";
+
+  copyButton.addEventListener("click", async () => {
+    const ok = await copyTextToClipboard(field.value, field);
+    copyButton.textContent = ok ? "\u2713 Copied!" : "Select the token and press Ctrl+C";
+    copyButton.classList.toggle("copied", ok);
+    copyButton.classList.toggle("failed", !ok);
+    if (ok) {
+      field.focus();
+      field.select();
+    }
+    setTimeout(() => {
+      copyButton.textContent = "Copy to clipboard";
+      copyButton.classList.remove("copied", "failed");
+    }, 2500);
+  });
+
+  closeButton.addEventListener("click", () => overlay.remove());
+
+  const actions = document.createElement("div");
+  actions.className = "token-modal-actions";
+  actions.appendChild(copyButton);
+  actions.appendChild(closeButton);
+
+  modal.appendChild(title);
+  modal.appendChild(warning);
+  modal.appendChild(field);
+  modal.appendChild(actions);
+  overlay.appendChild(modal);
+  document.body.appendChild(overlay);
+
+  // Token is already selected: Ctrl+C / Cmd+C works immediately.
+  field.focus();
+  field.select();
+}
+
 function validateRegisterForm() {
   const usernameField = document.getElementById("new_user_username");
   const passwordField = document.getElementById("new_user_password");
@@ -445,7 +555,11 @@ async function generate(event) {
 
         form.reset();
 
-        alert("API Token:\n"+result.jwt_token+"\n\nPlease copy this token and store it in a safe place. You will not be able to retrieve it again.");
+        if (result.jwt_token) {
+          showTokenModal(result.jwt_token, result.message);
+        } else {
+          addToast("Token was generated but not returned by the server", "error");
+        }
       } else {
         addToast(
           result.error || result.message || "Generation failed",
