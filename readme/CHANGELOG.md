@@ -5,6 +5,56 @@ This project follows a semantic-style versioning flow adapted for active develop
 
 ---
 
+## **Unreleased — ComfyUI 0.37 compatibility + guest lockout (local branch `fix/guest-block-and-0.37-import`)**
+
+### ✨ Enhancements
+- **API token shown in a copyable modal instead of `alert()`** — after a successful `/generate_token`, the one-time JWT was displayed in a blocking `alert()` dialog, which is hostile to copying (no text selection, no clipboard access, easy to dismiss and lose the token forever). Replaced with a dedicated modal (`showTokenModal()` in `web/js/auth.js`, styles in `web/css/styles.css`):
+  - the token sits in a readonly monospace textarea that is **auto-selected on open** — Ctrl+C / Cmd+C works immediately, and manual selection/drag is always possible;
+  - a **Copy to clipboard** button with success/failure feedback (green "✓ Copied!" / red guidance state): uses `navigator.clipboard` on secure contexts (HTTPS/localhost) and falls back to `select()` + `document.execCommand("copy")` for plain-HTTP LAN access where the async clipboard API is unavailable;
+  - the modal **cannot be dismissed by accident** — clicking the backdrop or pressing Esc does nothing; only the explicit *Close* button removes it, because the token is displayed exactly once;
+  - amber one-time warning, `role="dialog"` / `aria-modal` / labelled textarea for accessibility, dark/light-mode styling consistent with the auth pages, and stale-overlay cleanup so a double submit never stacks modals;
+  - `generate()` now guards against a missing `jwt_token` in the response with a clear toast instead of showing `undefined`;
+  - `auth.js` / `styles.css` references bumped with `?v=token-modal` in `login.html` / `register.html` / `generate_token.html` so browsers pick up the new assets without a hard refresh;
+  - covered by `tests/test_token_modal.js` (Node smoke test with a DOM stub: structure, auto-select, both copy paths, API-failure fallback, close/replace behavior).
+
+### 🐛 Bug Fixes
+- **Live preview (latent preview) dead for ALL users after the 0.37 import fix** — `install_node_interceptor()` unconditionally ran `disable_latent_previews()`, which swapped `latent_preview.get_previewer` for a dummy whose `decode_latent_to_preview_image()` always returns `None`. ComfyUI's `prepare_callback()` resolves `get_previewer` through that same module attribute, so **no user ever received live preview frames** while the extension was loaded. This was invisible before because on 0.37 the extension was `IMPORT FAILED` (crashed before the interceptor installed); fixing the import crash activated the preview killer. Now:
+  - `install_latent_preview_guard()` wraps the **real** previewer in a `_GuardedPreviewer` proxy instead of replacing it with a dummy;
+  - the proxy returns `None` (no preview frame) **only** when `is_sfw_enforced_for_current_session()` is true for the user who queued the prompt — SFW users keep their NSFW protection, everyone else gets normal previews;
+  - policy is re-checked per sampling run (cached per-user in `nsfw_guard._SFW_CACHE`), so concurrent users with different SFW flags each get the right behavior;
+  - legacy `check_preview()`/`close()` and any other previewer attributes are delegated verbatim, and `None` preview frames are treated by ComfyUI exactly like "no previewer", so sampling can never break;
+  - `disable_latent_previews()` remains as a backwards-compatible alias;
+  - `install_node_interceptor()` is now idempotent (a second call no longer nests NSFW wrappers around `SaveImage`/`PreviewImage`, which would have doubled NSFW scans).
+  - Added `tests/test_latent_preview_guard.py` (standalone or pytest) covering: SFW-off users get real frames, SFW users get `None`, no-previewer configs, legacy delegation, and idempotent installs.
+- **ComfyUI 0.37 import crash → admin UI completely missing** — ComfyUI 0.37 removed `app.assets.services.asset_management.list_assets_page` / `ListAssetsResult` (and rewrote the assets DB layer: `AssetReference` → `Asset`, `get_reference_by_file_path` → `get_record_by_path_or_none`, `ingest_existing_file` → `register_file_in_place`, …). `_patch_asset_listing()` raised `AttributeError` at import time, so ComfyUI marked the node `IMPORT FAILED` and **never registered `WEB_DIRECTORY`**: no floating admin button, no *Settings → Usgromana* entry, and every Usgromana middleware installed after that point (`create_usgromana_middleware`, watcher, node interceptor) was silently skipped. Fixes:
+  - `install_comfy_user_bridge()` now applies every patch through `_safe_patch()` (per-patch try/except, warning only). This matters because the bridge is also re-invoked from `create_comfy_user_middleware` on **every request** — an exception there turned all traffic into 500s.
+  - `_patch_asset_listing()` detects the missing listing API and skips with a one-time warning instead of raising.
+  - `_list_generated_asset_items()` returns `[]` when the listing API is unsupported.
+  - `_get_reference_by_path()` tolerates the removed `get_reference_by_file_path` query.
+  - The `/api/jobs` merge path in `create_comfy_user_middleware()` is wrapped so a bridge failure can no longer 500 the Generated tab.
+  - `__init__.py` wraps every ComfyUI-internal integration call in `_fail_soft()` so future ComfyUI API drift degrades a feature instead of unregistering the whole web UI.
+  - *Degradation note:* on ComfyUI 0.37 the **Assets-tab per-user isolation / Generated-tab merging / asset-list NSFW filtering** are skipped (the underlying APIs no longer exist). Per-user input/output/temp folder isolation, `/view` NSFW blocking and folder ACLs are unaffected.
+- **`enable_guest_account` ignored (v2.0.2 regression)** — the option was accidentally deleted from `config.json` / `constants.py` / `routes/auth.py` / `utils/bootstrap.py` in v2.0.2 while still being documented in this changelog, so setting it had no effect and the login page kept a working *Guest Login* button. Restored, and now fully enforced:
+  - `POST /login` with `guest_login=true` returns **403** when disabled (was `500` on a missing guest user);
+  - `ensure_guest_user()` no longer auto-creates the `guest` account when disabled (previously a guest login re-created it even after deletion);
+  - already-issued guest JWTs are rejected by the JWT middleware (closes the "valid until expiry" hole noted in the original patch);
+  - the login page hides the *Guest Login* button via server-side template substitution (`{{ GUEST_LOGIN_ATTRS }}`), and `auth.js` shows a clear toast if it is triggered anyway.
+
+### 📄 Documentation
+- README config table: restored/added `enable_guest_account` and `auto_enable_comfy_assets` rows.
+## **v2.0.4 — Per-user output isolation across concurrent sessions (2026-10-04)**
+
+### 🐛 Bug Fixes
+- **Cross-user output folders** — images generated by a later user were written into the first user's `output/<user_id>/` because ComfyUI reuses `SaveImage` / `PreviewImage` / `SaveLatent` instances and those nodes cache `output_dir` at init ([#26](https://github.com/DayMan84/ComfyUI-Usgromana/issues/26))
+- **Prompt owner on the worker thread** — `user_queue_get()` now binds the dequeued prompt's user. `get_current_user_id()` prefers that executing user over the process-wide fallback, so another user's `/api/jobs` polling can no longer retarget the running prompt
+- **Node-object cache** — `PromptExecutor` drops cached node instances when the executing user changes, so custom nodes that capture directories in `__init__` are constructed again for the new user. The output-result cache is cleared too, so a repeated workflow does not replay the previous user's saved filenames
+- **Gallery and asset classification** — directory overrides are context-local and no longer swap `folder_paths.get_*_directory` for every thread while a gallery or asset request is in flight
+
+### 📄 Documentation
+- README, CHANGELOG, and login page updated to reflect v2.0.4 as the current release
+
+---
+
 ## **v2.0.3 — ComfyUI 0.33 Asset Scanner Compatibility (2026-08-24)**
 
 ### 🐛 Bug Fixes
