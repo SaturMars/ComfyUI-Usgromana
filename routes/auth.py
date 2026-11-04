@@ -14,6 +14,38 @@ from ..utils.ip_filter import get_ip
 from ..utils import user_env
 from ..utils.comfy_user_bridge import sync_user_to_comfy_manager
 
+
+def is_https_request(request: web.Request) -> bool:
+    """True when the browser reached us over HTTPS, directly or via a proxy.
+
+    ComfyUI itself usually listens on plain HTTP behind a TLS-terminating proxy,
+    so ``request.scheme`` alone would report ``http`` there and a Secure cookie
+    would never be sent. Two proxy conventions are understood:
+
+    * ``X-Forwarded-Proto: https`` — set by Caddy by default, and by nginx via
+      ``proxy_set_header X-Forwarded-Proto $scheme;``;
+    * RFC 7239 ``Forwarded: proto=https`` — for nginx configs that use
+      ``proxy_set_header Forwarded "proto=$scheme;host=$host";``.
+
+    A directly TLS-wrapped server (or ``force_https`` cloning the request) is
+    detected through the scheme instead.
+    """
+    if request.scheme == "https":
+        return True
+
+    proto = request.headers.get("X-Forwarded-Proto", "")
+    if proto.split(",")[0].strip().lower() == "https":
+        return True
+
+    try:
+        for entry in request.forwarded:
+            if str(entry.get("proto", "")).strip().lower() == "https":
+                return True
+    except Exception:
+        pass
+    return False
+
+
 @routes.get("/register")
 async def get_register(request: web.Request) -> web.Response:
     path = os.path.join(HTML_DIR, "register.html")
@@ -104,6 +136,7 @@ async def post_login(request: web.Request) -> web.Response:
             "jwt_token",
             token,
             httponly=True,
+            secure=is_https_request(request),
             samesite="Strict",
             max_age=TOKEN_EXPIRE_MINUTES * 60,
         )
@@ -126,6 +159,7 @@ async def post_login(request: web.Request) -> web.Response:
             "jwt_token",
             token,
             httponly=True,
+            secure=is_https_request(request),
             samesite="Strict",
             max_age=TOKEN_EXPIRE_MINUTES * 60,
         )
@@ -195,7 +229,7 @@ async def post_generate_token(request: web.Request) -> web.Response:
             {"id": user_id, "username": username},
             expire_minutes=expire_hours * 60,
         )
-        secure_flag = request.headers.get("X-Forwarded-Proto", "http") == "https"
+        secure_flag = is_https_request(request)
         response = web.json_response(
             {
                 "message": "JWT Token successfully generated",
