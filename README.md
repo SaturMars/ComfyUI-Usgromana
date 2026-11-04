@@ -280,7 +280,9 @@ Configuration is read from `config.json` in the extension root. All paths are re
 
 | Key | Description | Default |
 |-----|-------------|--------|
-| `secret_key_env` | Environment variable name for JWT secret | `SECRET_KEY` |
+| `secret_key_env` | Name of the environment variable that holds the JWT signing secret (checked first) | `SECRET_KEY` |
+| `secret_key` | JWT signing secret written directly into `config.json` (checked after the env var; leave empty to use the secret file) | `""` |
+| `secret_key_file` | JSON file holding the JWT signing secret, relative to the extension directory (`secret.json` needs no separator, so it resolves in the extension root on any OS); ships empty and is filled on first start, `""` disables persistence | `secret.json` |
 | `users_db` | Path to user database JSON | `users/users.json` |
 | `whitelist` | Path to IP whitelist file | `users/whitelist.txt` |
 | `blacklist` | Path to IP blacklist file | `users/blacklist.txt` |
@@ -295,6 +297,40 @@ Configuration is read from `config.json` in the extension root. All paths are re
 | `manager_admin_only` | Restrict manager to admins | `true` |
 | `auto_enable_comfy_assets` | Enable ComfyUI's assets system at startup without `--enable-assets` | `true` |
 | `enable_guest_account` | Allow the built-in `guest` account: shows the login-page Guest Login button, permits `POST /login` with `guest_login=true`, auto-creates the `guest` user, and accepts already-issued guest JWTs. Set `false` to disable all of the above. (Restored — the option was accidentally dropped in v2.0.2 while still being documented.) | `true` |
+
+### Session persistence across restarts
+
+Login cookies and API tokens are HS256 JWTs signed with one shared secret. That
+secret is resolved in this order, and the first non-empty value wins:
+
+1. the environment variable named by `secret_key_env` (default `SECRET_KEY`);
+2. `secret_key` inside `config.json`;
+3. `secret_key_file` — `secret.json` in the extension root, which ships as:
+
+   ```json
+   { "secret_key": "" }
+   ```
+
+   The first start fills in a generated key. The committed file is the blank
+   template, so after a key exists the working copy shows as modified — keep it
+   out of commits (or run `git update-index --skip-worktree secret.json`).
+
+Because the secret is stable, **users stay logged in and previously issued API
+tokens keep working after ComfyUI restarts**, until the token's own expiry
+(`access_token_expiration_hours`, default 12h). The login cookie is set with a
+matching `max-age`, so it also survives a browser restart.
+
+Notes:
+
+- Tokens issued *before* the upgrade were signed with a per-process random key
+  and cannot be recovered; each user signs in once more after updating.
+- Deleting the secret file (or changing the env var / `secret_key`) rotates the
+  secret and deliberately invalidates every existing session and API token.
+- Run several ComfyUI instances against the same users? Point them at the same
+  env var or the same secret file, otherwise they will not accept each other's
+  tokens.
+- `secret_key_file` only works if the extension directory is writable. On a
+  read-only install, set the env var instead.
 
 ---
 
@@ -597,11 +633,22 @@ pip install pytest   # or use requirements-dev.txt
 pytest tests/ -v
 ```
 
-Tests cover `sanitize_name` (path traversal), `get_file_info`, and JWT encode/decode with a test secret. Running `pytest tests/` uses `tests/` as the pytest rootdir so the extension root is not loaded; `get_file_info` is skipped when the extension cannot be imported outside ComfyUI.
+Tests cover `sanitize_name` (path traversal), `get_file_info`, JWT encode/decode with a test secret, and JWT-secret persistence across restarts (`tests/test_secret_key.py`). Running `pytest tests/` uses `tests/` as the pytest rootdir so the extension root is not loaded; `get_file_info` is skipped when the extension cannot be imported outside ComfyUI.
 
 ---
 
 ## Troubleshooting
+
+### Everyone is logged out after a restart / API tokens stop working
+- Check the startup log for `[Usgromana] JWT secret: ...`. `loaded from <file>`,
+  `using environment variable ...` and `using config.json 'secret_key'` are all
+  stable; a random-key warning means no source was usable and every restart will
+  invalidate sessions.
+- Make sure `secret.json` exists in the extension root with a non-empty
+  `secret_key`, and that the directory is writable, or pin the secret with
+  `secret_key_env` / `secret_key`.
+- Rotating the secret invalidates all sessions by design — this is how a forced
+  global logout is done.
 
 ### Missing Logo
 Ensure assets exist under:
