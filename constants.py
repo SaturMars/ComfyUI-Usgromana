@@ -2,7 +2,6 @@
 import os
 import json
 import warnings
-import uuid
 
 # --- Base Directories ---
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -29,6 +28,7 @@ def _load_config(path):
 config_data = _load_config(CONFIG_FILE_PATH)
 
 from .utils.users_storage import ensure_users_data_layout, resolve_users_database_path
+from .utils.secret_key import resolve_secret_key
 
 # --- Files & Paths (paths from config.json; defaults for backward compatibility) ---
 _users_db_configured = os.path.join(
@@ -48,10 +48,11 @@ ensure_users_data_layout(CURRENT_DIR, touch_files=[WHITELIST_FILE, BLACKLIST_FIL
 
 # --- Configuration Values ---
 LOG_LEVELS = config_data.get("log_levels", ["INFO"])
-SECRET_KEY = os.getenv(config_data.get("secret_key_env", "SECRET_KEY"))
-if not SECRET_KEY:
-    warnings.warn("[Usgromana] SECRET_KEY not set. Using random key (logouts on restart).")
-    SECRET_KEY = "".join([str(uuid.uuid4().hex) for _ in range(128)])
+
+# The signing secret must be stable across restarts, otherwise every JWT (the
+# login cookie and every issued API token) stops verifying on the next boot.
+# Resolution order: env var > config.json "secret_key" > persisted secret file.
+SECRET_KEY = resolve_secret_key(config_data, CURRENT_DIR)
 
 TOKEN_EXPIRE_MINUTES = 60 * config_data.get("access_token_expiration_hours", 12)
 MAX_TOKEN_EXPIRE_MINUTES = 60 * config_data.get("max_access_token_expiration_hours", 8760)

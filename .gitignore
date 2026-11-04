@@ -5,6 +5,9 @@ users/usgromana_groups.json
 users/usgromana_ui_defaults.json
 users/whitelist.txt
 users/blacklist.txt
+# JWT signing secret generated on first start; never commit it, it signs every session
+users/.usgromana_secret
+users/.usgromana_secret.*.tmp
 !users/defaults/
 
 usgromana.log
