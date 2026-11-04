@@ -382,18 +382,14 @@ async function login(event) {
       const result = await response.json();
 
       if (response.ok) {
-        // backend should return { message, token } (and optionally jwt_token)
+        // backend returns { message, jwt_token } and sets the HttpOnly
+        // "jwt_token" cookie itself (with a max-age so the session survives a
+        // browser restart). Do not write document.cookie here: a script-written
+        // cookie cannot be HttpOnly and would replace the server's cookie with a
+        // session cookie that dies when the browser closes.
         const token = result.token || result.jwt_token;
         if (!token) {
           addToast("Login succeeded but no token was returned", "error");
-        } else {
-          let cookieString = `jwt_token=${token}; path=/; HttpOnly; SameSite=Strict`;
-
-          if (window.location.protocol === "https:") {
-            cookieString += "; Secure";
-          }
-
-          document.cookie = cookieString;
         }
 
         addToast(result.message || "Login successful", "success");
@@ -456,15 +452,7 @@ async function guestLogin(event) {
     const result = await response.json();
 
     if (response.ok) {
-      const token = result.token || result.jwt_token;
-      if (token) {
-        let cookieString = `jwt_token=${token}; path=/; HttpOnly; SameSite=Strict`;
-        if (window.location.protocol === "https:") {
-          cookieString += "; Secure";
-        }
-        document.cookie = cookieString;
-      }
-
+      // The server sets the HttpOnly, max-age "jwt_token" cookie; see login().
       addToast(result.message || "Guest login successful", "success");
       window.location.href = "/";
     } else {

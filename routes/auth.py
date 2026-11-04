@@ -100,7 +100,13 @@ async def post_login(request: web.Request) -> web.Response:
         token = jwt_auth.create_access_token({"id": guest_id, "username": "guest"})
         sync_user_to_comfy_manager(guest_id, "guest")
         resp = web.json_response({"message": "Guest login", "jwt_token": token})
-        resp.set_cookie("jwt_token", token, httponly=True, samesite="Strict")
+        resp.set_cookie(
+            "jwt_token",
+            token,
+            httponly=True,
+            samesite="Strict",
+            max_age=TOKEN_EXPIRE_MINUTES * 60,
+        )
         logger.login_success(ip, "guest")
         timeout.remove_failed_attempts(ip)
         return resp
@@ -116,7 +122,13 @@ async def post_login(request: web.Request) -> web.Response:
         token = jwt_auth.create_access_token({"id": user_id, "username": username})
         sync_user_to_comfy_manager(user_id, username)
         resp = web.json_response({"message": "Login successful", "jwt_token": token})
-        resp.set_cookie("jwt_token", token, httponly=True, samesite="Strict")
+        resp.set_cookie(
+            "jwt_token",
+            token,
+            httponly=True,
+            samesite="Strict",
+            max_age=TOKEN_EXPIRE_MINUTES * 60,
+        )
         logger.login_success(ip, username)
         timeout.remove_failed_attempts(ip)
         return resp
@@ -196,6 +208,7 @@ async def post_generate_token(request: web.Request) -> web.Response:
             httponly=True,
             secure=secure_flag,
             samesite="Strict",
+            max_age=int(expire_hours * 3600),
         )
         logger.generate_success(ip, username, expire_hours)
         return response
