@@ -455,7 +455,7 @@ class AccessControl:
         with self.__prompt_queue.not_empty:
             while not self.__prompt_queue.queue:
                 self.__prompt_queue.not_empty.wait(timeout=timeout)
-                if timeout and not self.__prompt_queue.queue:
+                if timeout is not None and not self.__prompt_queue.queue:
                     return None
             entry = heapq.heappop(self.__prompt_queue.queue)
             meta, _prompt_body = _usgromana_meta_from_queue_entry(entry)
